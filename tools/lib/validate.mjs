@@ -3,6 +3,7 @@
 //
 // The dossier field table lives in ONE place, FIELDS below. To add a per-dossier field, add it there.
 import path from 'node:path';
+import { makeCurve } from '../../site/js/pk.js';
 
 export function createContext() {
   const ctx = { errors: [], warnings: [] };
@@ -143,6 +144,30 @@ export function validatePk(ctx, where, pk) {
   for (const k of Object.keys(pk)) if (!['context', 'model', 'unit', ...Object.keys(FIELDS.pk)].includes(k)) ctx.warn(where, `unknown field "pk.${k}"`);
   if (pk.spanH !== undefined && isNum(pk.spanH) && isNum(pk.tmaxH) && pk.spanH < pk.tmaxH * 2) ctx.err(where, `"pk.spanH" (${pk.spanH}) is shorter than twice Tmax (${pk.tmaxH})`);
   if (isNum(pk.tmaxH) && isNum(pk.halfLifeH) && pk.model === 'absorption' && pk.tmaxH > pk.halfLifeH * 12) ctx.warn(where, `Tmax ${pk.tmaxH} h is more than 12 half-lives (${pk.halfLifeH} h); check the numbers`);
+  if (FIELDS.models.includes(pk.model) && isNum(pk.halfLifeH) && pk.halfLifeH > 0 && isNum(pk.tmaxH) && (pk.tmaxH > 0 || pk.model === 'bolus') && (pk.cmax === undefined || (isNum(pk.cmax) && pk.cmax > 0))) {
+    const gaps = arcGaps(makeCurve(pk));
+    const off = gaps.find(g => Math.abs(g - 1) > ARC_TOLERANCE);
+    if (off !== undefined) ctx.err(where, `the half-life arcs are ${gaps.map(g => g.toFixed(2)).join(' and ')} half-lives apart; the figure must show them one half-life apart (±${ARC_TOLERANCE * 100}%), see site/js/pk.js`);
+  }
+}
+
+// The figure's arcs mark Cmax/2, Cmax/4 and Cmax/8, and the player is told they end one half-life
+// apart. arcGaps measures where the decline after the peak crosses each level and returns the two
+// gaps between those crossings in half-lives (1 is exact).
+export const ARC_TOLERANCE = 0.1;
+export function arcGaps(curve) {
+  const from = curve.model === 'bolus' ? 0 : curve.tmax;
+  const cross = frac => {
+    let lo = from;
+    let hi = from + 64 * curve.halfLife;
+    for (let i = 0; i < 80; i++) {
+      const mid = (lo + hi) / 2;
+      if (curve.c(mid) > frac * curve.cmax) lo = mid; else hi = mid;
+    }
+    return (lo + hi) / 2;
+  };
+  const [t2, t4, t8] = [1 / 2, 1 / 4, 1 / 8].map(cross);
+  return [(t4 - t2) / curve.halfLife, (t8 - t4) / curve.halfLife];
 }
 
 // ------------------------------------------------------------------ clues
