@@ -1,0 +1,27 @@
+name: CI
+
+# Runs on every pull request: the same checks the Pages deploy runs, without deploying.
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm test
+      - run: npm run check
+      - run: npm run build
+      - name: Committed site/data matches the build
+        run: git diff --exit-code -- site/data
