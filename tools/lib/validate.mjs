@@ -3,6 +3,7 @@
 //
 // The dossier field table lives in ONE place, FIELDS below. To add a per-dossier field, add it there.
 import path from 'node:path';
+import { makeCurve } from '../../site/js/pk.js';
 
 export function createContext() {
   const ctx = { errors: [], warnings: [] };
@@ -143,6 +144,48 @@ export function validatePk(ctx, where, pk) {
   for (const k of Object.keys(pk)) if (!['context', 'model', 'unit', ...Object.keys(FIELDS.pk)].includes(k)) ctx.warn(where, `unknown field "pk.${k}"`);
   if (pk.spanH !== undefined && isNum(pk.spanH) && isNum(pk.tmaxH) && pk.spanH < pk.tmaxH * 2) ctx.err(where, `"pk.spanH" (${pk.spanH}) is shorter than twice Tmax (${pk.tmaxH})`);
   if (isNum(pk.tmaxH) && isNum(pk.halfLifeH) && pk.model === 'absorption' && pk.tmaxH > pk.halfLifeH * 12) ctx.warn(where, `Tmax ${pk.tmaxH} h is more than 12 half-lives (${pk.halfLifeH} h); check the numbers`);
+  const inRange = (k, v) => isNum(v) && v >= FIELDS.pk[k].lo && v <= FIELDS.pk[k].hi;
+  const tmaxOk = inRange('tmaxH', pk.tmaxH) || (pk.model === 'bolus' && pk.tmaxH === 0);
+  const cmaxOk = pk.cmax === undefined || (isNum(pk.cmax) && pk.cmax > 0);
+  const spanOk = pk.spanH === undefined || (isNum(pk.spanH) && pk.spanH > 0);
+  if (FIELDS.models.includes(pk.model) && tmaxOk && inRange('halfLifeH', pk.halfLifeH) && cmaxOk && spanOk) checkArcs(ctx, where, makeCurve(pk), pk.spanH);
+}
+
+// The figure's arcs mark Cmax/2, Cmax/4 and Cmax/8, and the player is told they end one half-life
+// apart. arcCrossings finds where the decline after the peak crosses each level, in hours, and
+// arcGaps gives the two gaps between those crossings in half-lives (1 is exact).
+export const ARC_TOLERANCE = 0.1;
+export function arcCrossings(curve) {
+  const from = curve.model === 'bolus' ? 0 : curve.tmax;
+  const cross = frac => {
+    let lo = from;
+    let hi = from + 64 * curve.halfLife;
+    for (let i = 0; i < 80; i++) {
+      const mid = (lo + hi) / 2;
+      if (curve.c(mid) > frac * curve.cmax) lo = mid; else hi = mid;
+    }
+    return (lo + hi) / 2;
+  };
+  return [1 / 2, 1 / 4, 1 / 8].map(cross);
+}
+export function arcGaps(curve) {
+  const [t2, t4, t8] = arcCrossings(curve);
+  return [(t4 - t2) / curve.halfLife, (t8 - t4) / curve.halfLife];
+}
+
+// The arcs as the dial draws them: each ends where the profile crosses its level, and the profile
+// stops at curve.span. The curve model keeps every valid input within 7.5%, so a gap error means
+// site/js/pk.js has regressed; a span error means "pk.spanH" (passed as spanH) is too short.
+export function checkArcs(ctx, where, curve, spanH) {
+  const last = arcCrossings(curve)[2];
+  if (last > curve.span) {
+    const fix = spanH === undefined ? 'no span the dial offers is long enough for this half-life' : `make "pk.spanH" at least ${Math.ceil(last)} h or leave it out`;
+    ctx.err(where, `the profile stops at ${curve.span} h, before it falls to Cmax/8 at ${last.toFixed(1)} h, so the last half-life arc is cut short; ${fix}`);
+  }
+  const names = ['Cmax/2 to Cmax/4', 'Cmax/4 to Cmax/8'];
+  arcGaps(curve).forEach((g, i) => {
+    if (Math.abs(g - 1) > ARC_TOLERANCE) ctx.err(where, `the ${names[i]} arcs end ${g.toFixed(3)} half-lives apart, ${(Math.abs(g - 1) * 100).toFixed(1)}% off one half-life (the limit is ${ARC_TOLERANCE * 100}%); the curve model in site/js/pk.js is at fault, not this dossier's numbers`);
+  });
 }
 
 // ------------------------------------------------------------------ clues

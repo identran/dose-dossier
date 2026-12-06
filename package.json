@@ -10,6 +10,7 @@
   "scripts": {
     "build": "node tools/build.mjs",
     "check": "node tools/build.mjs --check",
+    "test": "node --test 'test/*.test.mjs'",
     "fetch-label": "NODE_USE_ENV_PROXY=1 node tools/fetch-label.mjs",
     "fetch-structure": "NODE_USE_ENV_PROXY=1 node tools/fetch-structure.mjs",
     "resolve": "NODE_USE_ENV_PROXY=1 node tools/resolve.mjs",

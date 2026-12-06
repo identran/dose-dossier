@@ -33,6 +33,12 @@ at the player's local midnight. Before the epoch the site shows day 1 as a previ
 played, but the game is not saved and never counts toward the statistics. After the last
 scheduled day the dossiers come round again under new day numbers.
 
+`npm test` checks the curve model: every day peaks at its label Cmax and Tmax, its arcs end within
+10% of one half-life apart, and no day draws differently from `test/curves.snapshot.json`. After
+an intended change to a curve, rewrite the snapshot with `UPDATE_SNAPSHOT=1 npm test`, after
+checking that the days it lists have not been played yet. `npm run check` validates `data/`.
+Both run on every pull request (`.github/workflows/ci.yml`) and before every deploy.
+
 Pushing to `main` deploys `site/` to GitHub Pages through `.github/workflows/pages.yml`. Pages
 has to be enabled once in the repository settings, with GitHub Actions as the source. Every
 address inside the site is relative, so it runs from any path. Link previews are the exception:
