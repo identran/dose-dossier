@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { makeCurve, sampleTimes, MIN_KA_KE } from '../site/js/pk.js';
-import { arcGaps, ARC_TOLERANCE } from '../tools/lib/validate.mjs';
+import { arcGaps, checkArcs, validatePk, createContext, ARC_TOLERANCE } from '../tools/lib/validate.mjs';
 
 const DIR = new URL('../data/dossiers/', import.meta.url);
 const dossiers = readdirSync(DIR).filter(f => f.endsWith('.json')).map(f => JSON.parse(readFileSync(new URL(f, DIR), 'utf8')));
@@ -45,8 +45,37 @@ test('the arc check fails a curve that declines more slowly than its half-life',
   const halfLife = 0.75;
   const ke = Math.LN2 / halfLife;
   const n = ke * tmax;
-  const slow = { model: 'absorption', tmax, cmax: 1, halfLife, c: t => (t <= 0 ? 0 : Math.pow(t / tmax, n) * Math.exp(n - ke * t)) };
+  const slow = { model: 'absorption', tmax, cmax: 1, halfLife, span: 8, c: t => (t <= 0 ? 0 : Math.pow(t / tmax, n) * Math.exp(n - ke * t)) };
   assert.ok(arcGaps(slow).some(g => Math.abs(g - 1) > ARC_TOLERANCE));
+  const ctx = createContext();
+  checkArcs(ctx, 'slow', slow);
+  assert.equal(ctx.errors.length, 2, ctx.errors.join('\n'));
+  assert.match(ctx.errors[0], /Cmax\/2 to Cmax\/4 arcs end 1\.639 half-lives apart, 63\.9% off/);
+  assert.match(ctx.errors[0], /site\/js\/pk\.js is at fault/);
+});
+
+test('the build check fails a span that cuts the last arc short, and only then', () => {
+  const d = absorption.find(x => x.pk.spanH === undefined);
+  const cmax8 = d.pk.tmaxH + 3 * d.pk.halfLifeH; // Cmax/8 comes at least three half-lives after the peak
+  const short = { ...d.pk, spanH: Math.max(2 * d.pk.tmaxH, d.pk.tmaxH + 1.5 * d.pk.halfLifeH) };
+  assert.ok(short.spanH < cmax8);
+  const ctx = createContext();
+  validatePk(ctx, d.id, short);
+  assert.equal(ctx.errors.length, 1, ctx.errors.join('\n'));
+  assert.match(ctx.errors[0], /last half-life arc is cut short; make "pk\.spanH" at least \d+ h/);
+  const fine = createContext();
+  validatePk(fine, d.id, d.pk);
+  assert.deepEqual(fine.errors, []);
+});
+
+test('an out-of-range number gets only its range error', () => {
+  const d = absorption[0];
+  for (const bad of [{ tmaxH: 1e-300 }, { tmaxH: 1e300 }, { halfLifeH: 1e-300 }, { halfLifeH: 1e300 }]) {
+    const ctx = createContext();
+    validatePk(ctx, d.id, { ...d.pk, ...bad });
+    assert.equal(ctx.errors.length, 1, ctx.errors.join('\n'));
+    assert.match(ctx.errors[0], /outside the plausible range/);
+  }
 });
 
 test('only slow-absorbing products get a lag, and nothing is absorbed before it', () => {
